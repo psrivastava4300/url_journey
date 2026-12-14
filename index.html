@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>How a Browser Loads a URL — Interactive Explainer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #070b14;
+      background-image:
+        radial-gradient(circle at 15% 15%, rgba(6, 182, 212, 0.08), transparent 35%),
+        radial-gradient(circle at 85% 20%, rgba(139, 92, 246, 0.08), transparent 35%),
+        radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.06), transparent 40%);
+      color: #e2e8f0;
+    }
+
+    /* Subtle grid background for the stage */
+    .stage-grid {
+      background-image:
+        linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+      background-size: 28px 28px;
+    }
+
+    /* Animated dashed flow for active network paths */
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+    .path-active {
+      stroke-dasharray: 6 6;
+      animation: dashFlow 0.8s linear infinite;
+    }
+
+    /* Node pulse glow */
+    @keyframes nodePulse {
+      0%, 100% {
+        box-shadow: 0 0 0 0 var(--glow-color, rgba(56, 189, 248, 0.35));
+      }
+      50% {
+        box-shadow: 0 0 22px 4px var(--glow-color, rgba(56, 189, 248, 0.25));
+      }
+    }
+    .node-glow {
+      animation: nodePulse 2.2s ease-in-out infinite;
+    }
+
+    /* Smooth fade-in for stage overlays */
+    @keyframes fadeSlideUp {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+    .animate-fade-in {
+      animation: fadeSlideUp 0.35s ease-out forwards;
+    }
+
+    /* Custom scrollbar for terminal */
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.4);
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.4);
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- Main Container -->
+  <div class="w-full max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-5 flex-1 flex flex-col gap-4">
+
+    <!-- Header & Interactive Browser Address Bar -->
+    <header class="bg-slate-900/80 backdrop-blur-md border border-slate-800/90 rounded-2xl p-3 sm:p-4 shadow-xl">
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <!-- Brand / Title -->
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0">
+            <svg class="w-5 h-5 text-cyan-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-sm sm:text-base font-bold text-slate-100 tracking-tight">What Happens When You Enter a URL?</h1>
+            <p class="text-xs text-slate-400">Interactive step-by-step network &amp; rendering journey</p>
+          </div>
+        </div>
+
+        <!-- Interactive Browser Address Bar -->
+        <form id="urlForm" class="flex-1 max-w-xl flex items-center gap-2 bg-slate-950/90 border border-slate-700/80 focus-within:border-cyan-500/70 focus-within:ring-2 focus-within:ring-cyan-500/20 rounded-xl px-3 py-1.5 transition-all">
+          <span id="barLockIcon" class="text-emerald-400 shrink-0" title="HTTPS">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+          </span>
+          <input
+            id="urlInput"
+            type="text"
+            value="https://linkedin.com/priyanka-srivastava"
+            aria-label="Enter URL"
+            spellcheck="false"
+            class="w-full bg-transparent text-xs sm:text-sm font-mono text-slate-100 placeholder-slate-500 focus:outline-none"
+            placeholder="https://linkedin.com/priyanka-srivastava"
+          />
+          <button
+            type="submit"
+            class="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 active:scale-95 text-slate-950 font-semibold text-xs transition-all shrink-0 flex items-center gap-1.5 shadow-lg shadow-cyan-500/20"
+          >
+            <span>Launch</span>
+            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 7l5 5m0 0l-5 5m5-5H6" />
+            </svg>
+          </button>
+        </form>
+
+        <!-- Playback Controls -->
+        <div class="flex items-center justify-between lg:justify-end gap-1.5">
+          <div class="flex items-center gap-1 bg-slate-950/70 border border-slate-800 rounded-xl p-1">
+            <button id="prevBtn" title="Previous Step (Left Arrow)" class="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-35">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+              </svg>
+            </button>
+            <button id="playPauseBtn" title="Play / Pause (Space)" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium flex items-center gap-1.5 transition-colors">
+              <span id="playIcon">
+                <svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+              </span>
+              <span id="playLabel">Play</span>
+            </button>
+            <button id="nextBtn" title="Next Step (Right Arrow)" class="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors disabled:opacity-35">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+              </svg>
+            </button>
+            <button id="resetBtn" title="Reset to Step 1" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
+              <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5-Step Clickable Timeline Progress Bar -->
+      <div class="mt-3 pt-3 border-t border-slate-800/80">
+        <div class="grid grid-cols-5 gap-1.5 sm:gap-2" id="timelineSteps">
+          <!-- Populated dynamically by JS -->
+        </div>
+      </div>
+    </header>
+
+    <!-- Central Animated Architecture Stage -->
+    <main class="relative bg-slate-900/75 backdrop-blur-md border border-slate-800/90 rounded-2xl stage-grid overflow-hidden shadow-2xl min-h-[300px] sm:min-h-[340px] flex flex-col justify-between p-4 sm:p-6">
+      <!-- Top Stage Status Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-2 z-10">
+        <div class="flex items-center gap-2">
+          <span id="stageStepBadge" class="px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+            Step 1 of 5
+          </span>
+          <span id="stageActionStatus" class="text-xs sm:text-sm font-medium text-slate-200">
+            Parsing URL components...
+          </span>
+        </div>
+        <div class="flex items-center gap-2 text-xs font-mono text-slate-400 bg-slate-950/70 border border-slate-800 px-2.5 py-1 rounded-lg">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Elapsed:</span>
+          <span id="latencyCounter" class="text-slate-100 font-semibold">2 ms</span>
+        </div>
+      </div>
+
+      <!-- Architecture Diagram (SVG Paths + HTML Nodes) -->
+      <div id="networkDiagram" class="relative flex-1 flex items-center justify-center my-4 min-h-[200px]">
+        <!-- Responsive SVG Layer for Connections & Moving Packets -->
+        <svg id="networkSvg" class="absolute inset-0 w-full h-full pointer-events-none" viewBox="0 0 900 220" preserveAspectRatio="none">
+          <defs>
+            <filter id="glowCyan" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="3" result="blur" />
+              <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+            <filter id="glowEmerald" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="3.5" result="blur" />
+              <feComposite in="SourceGraphic" in2="blur" operator="over" />
+            </filter>
+          </defs>
+
+          <!-- Path 1: Browser -> DNS Resolver (Upper Arc) -->
+          <path id="pathBrowserToDns" d="M 185 110 Q 315 28 450 56" fill="none" stroke="#1e293b" stroke-width="3" stroke-linecap="round" />
+          <path id="pathBrowserToDnsActive" d="M 185 110 Q 315 28 450 56" fill="none" stroke="#06b6d4" stroke-width="3" stroke-linecap="round" class="opacity-0 transition-opacity duration-300" filter="url(#glowCyan)" />
+
+          <!-- Path 2: Browser <-> Origin Server (Direct Lower/Center Line) -->
+          <path id="pathBrowserToServer" d="M 185 130 L 715 130" fill="none" stroke="#1e293b" stroke-width="3.5" stroke-linecap="round" />
+          <path id="pathBrowserToServerActive" d="M 185 130 L 715 130" fill="none" stroke="#10b981" stroke-width="3.5" stroke-linecap="round" class="opacity-0 transition-opacity duration-300" filter="url(#glowEmerald)" />
+
+          <!-- Encrypted Tunnel Outer Glow (Steps 3 & 4) -->
+          <path id="tlsTunnelGlow" d="M 185 130 L 715 130" fill="none" stroke="#10b981" stroke-width="12" stroke-linecap="round" class="opacity-0 transition-opacity duration-500" style="opacity: 0;" />
+        </svg>
+
+        <!-- Moving Packet Layer (HTML badges positioned via JS along SVG paths) -->
+        <div id="packetLayer" class="absolute inset-0 pointer-events-none z-20"></div>
+
+        <!-- TLS Padlock Badge on Center Tunnel -->
+        <div id="tlsPadlockBadge" class="hidden absolute left-1/2 top-[60%] -translate-x-1/2 -translate-y-1/2 z-10 px-2.5 py-1 rounded-full bg-emerald-950/90 border border-emerald-500/60 text-emerald-300 text-[11px] font-mono font-semibold flex items-center gap-1.5 shadow-lg shadow-emerald-500/20">
+          <svg class="w-3.5 h-3.5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+          </svg>
+          <span>TLS 1.3 Encrypted</span>
+        </div>
+
+        <!-- Three Architecture Nodes -->
+        <div class="relative z-10 w-full grid grid-cols-3 gap-2 sm:gap-6 items-center px-1 sm:px-4">
+          <!-- Node 1: Your Browser -->
+          <div id="nodeBrowser" class="bg-slate-950/90 border border-slate-700/80 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center transition-all duration-300">
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-sky-500/15 border border-sky-500/30 flex items-center justify-center mb-2">
+              <svg class="w-5 h-5 sm:w-6 sm:h-6 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+              </svg>
+            </div>
+            <h2 class="text-xs sm:text-sm font-bold text-slate-100">Your Browser</h2>
+            <p class="text-[11px] font-mono text-slate-400 mt-0.5">Client</p>
+            <div id="browserBadge" class="mt-2 px-2 py-0.5 rounded-md bg-slate-800/90 text-[10px] font-mono text-sky-300 border border-slate-700/70">
+              Ready
+            </div>
+          </div>
+
+          <!-- Node 2: DNS Resolver (Positioned slightly higher) -->
+          <div id="nodeDns" class="bg-slate-950/90 border border-slate-700/80 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center -mt-14 sm:-mt-16 transition-all duration-300">
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center mb-2">
+              <svg class="w-5 h-5 sm:w-6 sm:h-6 text-cyan-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+              </svg>
+            </div>
+            <h2 class="text-xs sm:text-sm font-bold text-slate-100">DNS Resolver</h2>
+            <p class="text-[11px] font-mono text-slate-400 mt-0.5">1.1.1.1 / 8.8.8.8</p>
+            <div id="dnsBadge" class="mt-2 px-2 py-0.5 rounded-md bg-slate-800/90 text-[10px] font-mono text-slate-400 border border-slate-700/70">
+              Idle
+            </div>
+          </div>
+
+          <!-- Node 3: Origin Server -->
+          <div id="nodeServer" class="bg-slate-950/90 border border-slate-700/80 rounded-2xl p-3 sm:p-4 flex flex-col items-center text-center transition-all duration-300">
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mb-2">
+              <svg class="w-5 h-5 sm:w-6 sm:h-6 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01" />
+              </svg>
+            </div>
+            <h2 class="text-xs sm:text-sm font-bold text-slate-100">Origin Server</h2>
+            <p id="serverIpLabel" class="text-[11px] font-mono text-slate-400 mt-0.5">93.184.216.34</p>
+            <div id="serverBadge" class="mt-2 px-2 py-0.5 rounded-md bg-slate-800/90 text-[10px] font-mono text-slate-400 border border-slate-700/70">
+              Listening :443
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 1 Visual Overlay: Color-Coded URL Token Breakdown -->
+      <div id="urlParsingOverlay" class="hidden z-20 mt-1 bg-slate-950/90 border border-sky-500/30 rounded-xl p-3 sm:p-4 animate-fade-in">
+        <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 font-mono text-xs sm:text-sm">
+          <div class="flex flex-col items-center">
+            <span id="tokenProtocol" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 font-semibold">https://</span>
+            <span class="text-[10px] text-slate-400 mt-1 font-sans">Protocol (Encrypted)</span>
+          </div>
+          <span class="text-slate-600 font-bold">+</span>
+          <div class="flex flex-col items-center">
+            <span id="tokenDomain" class="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 font-semibold">linkedin.com</span>
+            <span class="text-[10px] text-slate-400 mt-1 font-sans">Domain (Host)</span>
+          </div>
+          <span class="text-slate-600 font-bold">+</span>
+          <div class="flex flex-col items-center">
+            <span id="tokenPath" class="px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold">/priyanka-srivastava</span>
+            <span class="text-[10px] text-slate-400 mt-1 font-sans">Resource Path</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 5 Visual Overlay: Critical Rendering Path Pipeline + Live Mini-Webpage -->
+      <div id="renderingOverlay" class="hidden z-20 mt-1 bg-slate-950/95 border border-violet-500/40 rounded-xl p-3 sm:p-4 animate-fade-in">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <!-- Pipeline Steps -->
+          <div class="md:col-span-7 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-xs">
+            <div class="flex-1 bg-slate-900 border border-slate-700/80 rounded-lg p-2.5 text-center">
+              <div class="text-amber-400 font-mono font-semibold text-[11px]">Raw Bytes</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">HTML + CSS + JS</div>
+            </div>
+            <svg class="w-4 h-4 text-violet-400 shrink-0 hidden sm:block" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+            <div class="flex-1 bg-slate-900 border border-violet-500/40 rounded-lg p-2.5 text-center">
+              <div class="text-violet-300 font-mono font-semibold text-[11px]">DOM + CSSOM</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">Render Tree</div>
+            </div>
+            <svg class="w-4 h-4 text-violet-400 shrink-0 hidden sm:block" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+            <div class="flex-1 bg-slate-900 border border-fuchsia-500/40 rounded-lg p-2.5 text-center">
+              <div class="text-fuchsia-300 font-mono font-semibold text-[11px]">Layout &amp; Paint</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">Pixels on Screen</div>
+            </div>
+          </div>
+
+          <!-- Live Mini-Webpage Preview -->
+          <div class="md:col-span-5 bg-slate-900 border border-slate-700 rounded-xl overflow-hidden shadow-lg">
+            <div class="bg-slate-800/90 px-2.5 py-1 flex items-center gap-1.5 border-b border-slate-700">
+              <span class="w-2 h-2 rounded-full bg-rose-400/80"></span>
+              <span class="w-2 h-2 rounded-full bg-amber-400/80"></span>
+              <span class="w-2 h-2 rounded-full bg-emerald-400/80"></span>
+              <span id="miniBrowserUrl" class="ml-1 text-[10px] font-mono text-slate-300 truncate">https://linkedin.com/priyanka-srivastava</span>
+            </div>
+            <div class="p-3 bg-gradient-to-br from-slate-950 to-slate-900">
+              <div class="flex items-center justify-between">
+                <span id="miniPageTitle" class="text-xs font-bold text-white">Welcome to linkedin.com</span>
+                <span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-300 text-[9px] font-mono">200 OK</span>
+              </div>
+              <p id="miniPageSubtitle" class="text-[11px] text-slate-400 mt-1">
+                Loaded <span class="text-cyan-300 font-mono">/priyanka-srivastava</span> in 185ms. Interactive &amp; ready!
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Informative Detail & "Under the Hood" Inspector -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <!-- Left: Jargon-Decoded Explanation -->
+      <div class="lg:col-span-6 bg-slate-900/80 backdrop-blur-md border border-slate-800/90 rounded-2xl p-4 sm:p-5 flex flex-col justify-between shadow-lg">
+        <div>
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <h3 id="detailTitle" class="text-base sm:text-lg font-bold text-white">1. URL Parsing</h3>
+            <span id="detailTag" class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30">
+              Browser Engine
+            </span>
+          </div>
+          <p id="detailDesc" class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+            Before sending anything over the internet, your browser dissects the address you typed into structured pieces: how to talk (protocol), where to go (domain), and what to ask for (path).
+          </p>
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+          <div class="flex items-center gap-2">
+            <span class="text-cyan-400 font-semibold">Key Takeaway:</span>
+            <span id="detailTakeaway" class="text-slate-300">Validates syntax and decides whether to use HTTPS encryption.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: "Under the Hood" Mini Terminal / Inspector -->
+      <div class="lg:col-span-6 bg-slate-950/95 border border-slate-800/90 rounded-2xl overflow-hidden flex flex-col shadow-lg">
+        <div class="bg-slate-900/90 px-4 py-2 border-b border-slate-800 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <svg class="w-4 h-4 text-slate-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+            </svg>
+            <span id="inspectorTitle" class="text-xs font-mono font-semibold text-slate-300">Under the Hood — URL Parser</span>
+          </div>
+          <span class="text-[10px] font-mono text-slate-500">Space: Play/Pause • ←/→: Step</span>
+        </div>
+        <pre id="inspectorCode" class="p-4 text-xs font-mono text-slate-300 overflow-x-auto custom-scroll leading-relaxed flex-1"></pre>
+      </div>
+    </section>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // STATE & CONFIGURATION
+    // =========================================================================
+    const state = {
+      step: 0, // 0 to 4
+      isPlaying: true,
+      autoTimer: null,
+      packetTimers: [],
+      url: {
+        raw: 'https://linkedin.com/priyanka-srivastava',
+        protocol: 'https',
+        domain: 'linkedin.com',
+        path: '/priyanka-srivastava',
+        ip: '93.184.216.34',
+      },
+    };
+
+    // Deterministic fake IP for custom domains (keeps linkedin.com authentic)
+    function resolveSimulatedIp(domain) {
+      if (domain.toLowerCase() === 'linkedin.com') return '93.184.216.34';
+      let hash = 0;
+      for (let i = 0; i < domain.length; i++) {
+        hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
+      }
+      const a = 20 + (hash % 180);
+      const b = (hash >> 8) % 255;
+      const c = (hash >> 16) % 255;
+      const d = 1 + ((hash >> 24) % 253);
+      return `${a}.${b}.${c}.${d}`;
+    }
+
+    // Parse user input safely into protocol, domain, path
+    function parseUserUrl(inputStr) {
+      let cleaned = (inputStr || '').trim();
+      if (!cleaned) cleaned = 'https://linkedin.com/priyanka-srivastava';
+      if (!/^https?:\/\//i.test(cleaned)) {
+        cleaned = 'https://' + cleaned;
+      }
+      try {
+        const parsed = new URL(cleaned);
+        const protocol = parsed.protocol.replace(':', '');
+        const domain = parsed.hostname || 'linkedin.com';
+        const path = (parsed.pathname || '/') + (parsed.search || '');
+        return {
+          raw: `${protocol}://${domain}${path}`,
+          protocol,
+          domain,
+          path,
+          ip: resolveSimulatedIp(domain),
+        };
+      } catch (e) {
+        return {
+          raw: 'https://linkedin.com/priyanka-srivastava',
+          protocol: 'https',
+          domain: 'linkedin.com',
+          path: '/priyanka-srivastava',
+          ip: '93.184.216.34',
+        };
+      }
+    }
+
+    // =========================================================================
+    // STEP DEFINITIONS (Dynamic based on state.url)
+    // =========================================================================
+    function getSteps(u) {
+      const isHttps = u.protocol === 'https';
+      return [
+        {
+          id: 0,
+          shortTitle: 'URL Parsing',
+          title: '1. URL Parsing',
+          latency: '2 ms',
+          accent: 'sky',
+          tag: 'Browser Engine',
+          status: `Breaking down "${u.raw}" into tokens...`,
+          desc: `Before touching the network, your browser parses the address into three parts: the protocol (${u.protocol}), the domain name (${u.domain}), and the resource path (${u.path}). It also checks if the site is on its HSTS list to enforce encryption.`,
+          takeaway: 'Turns a human-readable string into structured connection instructions.',
+          inspectorTitle: 'Under the Hood — URL Parser Output',
+          code: `{
+  "protocol": "${u.protocol}:",     // ${isHttps ? 'Encrypted HTTPS on port 443' : 'Unencrypted HTTP on port 80'}
+  "hostname": "${u.domain}",  // Target server domain
+  "pathname": "${u.path}",       // Specific page/resource requested
+  "port":     ${isHttps ? 443 : 80}
+}`,
+        },
+        {
+          id: 1,
+          shortTitle: 'DNS Lookup',
+          title: '2. DNS Lookup',
+          latency: '34 ms',
+          accent: 'cyan',
+          tag: 'UDP Port 53',
+          status: `Resolving ${u.domain} → ${u.ip}...`,
+          desc: `Computers route traffic using numerical IP addresses, not domain names. Your browser checks its local cache first. On a cache miss, it asks a DNS Resolver (the internet's phonebook) for the IP address of ${u.domain}.`,
+          takeaway: `Translates ${u.domain} into the server's IP (${u.ip}).`,
+          inspectorTitle: 'Under the Hood — DNS Query & A-Record',
+          code: `; Browser Cache: MISS -> Querying Resolver (1.1.1.1)
+;; QUESTION SECTION:
+${u.domain}.          IN   A
+
+;; ANSWER SECTION (32 ms):
+${u.domain}.   300    IN   A    ${u.ip}`,
+        },
+        {
+          id: 2,
+          shortTitle: 'TCP & TLS',
+          title: '3. TCP & TLS Handshake',
+          latency: '92 ms',
+          accent: 'emerald',
+          tag: isHttps ? 'TCP + TLS 1.3' : 'TCP 3-Way',
+          status: isHttps
+            ? 'Establishing TCP connection & encrypting with TLS 1.3...'
+            : 'Establishing reliable TCP 3-way connection...',
+          desc: isHttps
+            ? `Your browser opens a reliable connection to ${u.ip} via the TCP 3-way handshake (SYN → SYN-ACK → ACK). Then, the TLS 1.3 handshake verifies the server's SSL certificate and negotiates encryption keys so nobody can eavesdrop.`
+            : `Your browser opens a reliable connection to ${u.ip} via the TCP 3-way handshake (SYN → SYN-ACK → ACK) to ensure packets arrive in order without corruption.`,
+          takeaway: isHttps
+            ? 'Creates a verified, end-to-end encrypted tunnel.'
+            : 'Creates a reliable byte stream between client and server.',
+          inspectorTitle: 'Under the Hood — Handshake Trace',
+          code: `[TCP] Client ── SYN ──────────────► Server (${u.ip})
+[TCP] Client ◄── SYN-ACK ───────── Server
+[TCP] Client ── ACK ──────────────► Server  (Connected)
+${isHttps ? `[TLS] ClientHello + KeyShare (TLS 1.3)
+[TLS] ServerHello + Certificate (*.${u.domain})
+[TLS] Cipher: TLS_AES_256_GCM_SHA384  🔒 Tunnel Active` : `[WARN] Plaintext HTTP — no TLS encryption active`}`,
+        },
+        {
+          id: 3,
+          shortTitle: 'HTTP Request',
+          title: '4. HTTP Request & Response',
+          latency: '148 ms',
+          accent: 'amber',
+          tag: 'HTTP/2',
+          status: `Sending GET ${u.path} → Receiving 200 OK payload...`,
+          desc: `Now that the tunnel is open, your browser sends an HTTP GET request asking for "${u.path}". The origin server processes the request, replies with a "200 OK" status, and streams back the HTML document along with CSS and JavaScript assets.`,
+          takeaway: 'Exchanges the actual webpage files over the secure connection.',
+          inspectorTitle: 'Under the Hood — HTTP Headers',
+          code: `> GET ${u.path} HTTP/2
+> Host: ${u.domain}
+> Accept: text/html,application/xhtml+xml
+
+< HTTP/2 200 OK
+< content-type: text/html; charset=utf-8
+< content-encoding: br
+< [Streaming Payload: HTML (14KB), CSS (8KB), JS (22KB)]`,
+        },
+        {
+          id: 4,
+          shortTitle: 'Rendering',
+          title: '5. Critical Rendering Path',
+          latency: '185 ms',
+          accent: 'violet',
+          tag: 'Blink / Gecko',
+          status: 'Building DOM & CSSOM → Painting pixels to screen...',
+          desc: `Your browser parses the raw HTML into a DOM tree and the CSS into a CSSOM tree. It combines them into a Render Tree, calculates exact element positions (Layout), paints the pixels onto your screen, and runs JavaScript to make the page interactive.`,
+          takeaway: 'Transforms raw code into the interactive webpage you see.',
+          inspectorTitle: 'Under the Hood — Render Tree',
+          code: `DOM Tree              CSSOM Tree
+└─ <html>             └─ body { bg: #0f172a; }
+   ├─ <head>          └─ h1   { color: #fff; }
+   └─ <body>
+      ├─ <h1>Welcome to ${u.domain}</h1>
+      └─ <p>Loaded ${u.path}</p>
+────────────────────────────────────────
+Layout: 12ms | Paint: 8ms | Composite: 4ms ✅`,
+        },
+      ];
+    }
+
+    // Accent color mapping for Tailwind classes
+    const ACCENT_STYLES = {
+      sky: {
+        badge: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+        activeTab: 'border-sky-500/70 bg-sky-500/10 text-sky-200',
+        dot: 'bg-sky-400',
+        glow: 'rgba(56, 189, 248, 0.35)',
+      },
+      cyan: {
+        badge: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+        activeTab: 'border-cyan-500/70 bg-cyan-500/10 text-cyan-200',
+        dot: 'bg-cyan-400',
+        glow: 'rgba(6, 182, 212, 0.35)',
+      },
+      emerald: {
+        badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        activeTab: 'border-emerald-500/70 bg-emerald-500/10 text-emerald-200',
+        dot: 'bg-emerald-400',
+        glow: 'rgba(16, 185, 129, 0.35)',
+      },
+      amber: {
+        badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        activeTab: 'border-amber-500/70 bg-amber-500/10 text-amber-200',
+        dot: 'bg-amber-400',
+        glow: 'rgba(245, 158, 11, 0.35)',
+      },
+      violet: {
+        badge: 'bg-violet-500/15 text-violet-300 border-violet-500/30',
+        activeTab: 'border-violet-500/70 bg-violet-500/10 text-violet-200',
+        dot: 'bg-violet-400',
+        glow: 'rgba(139, 92, 246, 0.35)',
+      },
+    };
+
+    // =========================================================================
+    // DOM ELEMENTS
+    // =========================================================================
+    const el = {
+      urlForm: document.getElementById('urlForm'),
+      urlInput: document.getElementById('urlInput'),
+      barLockIcon: document.getElementById('barLockIcon'),
+      timelineSteps: document.getElementById('timelineSteps'),
+      prevBtn: document.getElementById('prevBtn'),
+      nextBtn: document.getElementById('nextBtn'),
+      playPauseBtn: document.getElementById('playPauseBtn'),
+      playIcon: document.getElementById('playIcon'),
+      playLabel: document.getElementById('playLabel'),
+      resetBtn: document.getElementById('resetBtn'),
+      stageStepBadge: document.getElementById('stageStepBadge'),
+      stageActionStatus: document.getElementById('stageActionStatus'),
+      latencyCounter: document.getElementById('latencyCounter'),
+      nodeBrowser: document.getElementById('nodeBrowser'),
+      nodeDns: document.getElementById('nodeDns'),
+      nodeServer: document.getElementById('nodeServer'),
+      browserBadge: document.getElementById('browserBadge'),
+      dnsBadge: document.getElementById('dnsBadge'),
+      serverBadge: document.getElementById('serverBadge'),
+      serverIpLabel: document.getElementById('serverIpLabel'),
+      pathBrowserToDnsActive: document.getElementById('pathBrowserToDnsActive'),
+      pathBrowserToServerActive: document.getElementById('pathBrowserToServerActive'),
+      tlsTunnelGlow: document.getElementById('tlsTunnelGlow'),
+      tlsPadlockBadge: document.getElementById('tlsPadlockBadge'),
+      packetLayer: document.getElementById('packetLayer'),
+      urlParsingOverlay: document.getElementById('urlParsingOverlay'),
+      tokenProtocol: document.getElementById('tokenProtocol'),
+      tokenDomain: document.getElementById('tokenDomain'),
+      tokenPath: document.getElementById('tokenPath'),
+      renderingOverlay: document.getElementById('renderingOverlay'),
+      miniBrowserUrl: document.getElementById('miniBrowserUrl'),
+      miniPageTitle: document.getElementById('miniPageTitle'),
+      miniPageSubtitle: document.getElementById('miniPageSubtitle'),
+      detailTitle: document.getElementById('detailTitle'),
+      detailTag: document.getElementById('detailTag'),
+      detailDesc: document.getElementById('detailDesc'),
+      detailTakeaway: document.getElementById('detailTakeaway'),
+      inspectorTitle: document.getElementById('inspectorTitle'),
+      inspectorCode: document.getElementById('inspectorCode'),
+    };
+
+    // =========================================================================
+    // PACKET ANIMATION ENGINE (Smoothly moves HTML badges along SVG paths)
+    // =========================================================================
+    function clearPackets() {
+      state.packetTimers.forEach((id) => clearTimeout(id));
+      state.packetTimers = [];
+      el.packetLayer.innerHTML = '';
+    }
+
+    function launchPacket({ pathId, label, colorClass, reverse = false, duration = 1100, delay = 0 }) {
+      const timerId = setTimeout(() => {
+        const path = document.getElementById(pathId);
+        if (!path) return;
+        const totalLength = path.getTotalLength();
+        const badge = document.createElement('div');
+        badge.className = `absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-full text-[11px] font-mono font-semibold border shadow-lg whitespace-nowrap ${colorClass}`;
+        badge.textContent = label;
+        el.packetLayer.appendChild(badge);
+
+        const startTime = performance.now();
+        function frame(now) {
+          const elapsed = now - startTime;
+          const progress = Math.min(elapsed / duration, 1);
+          // Ease in-out quad
+          const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+          const dist = reverse ? totalLength * (1 - eased) : totalLength * eased;
+          const pt = path.getPointAtLength(dist);
+
+          // Map SVG viewBox (900x220) to percentage coordinates
+          badge.style.left = `${(pt.x / 900) * 100}%`;
+          badge.style.top = `${(pt.y / 220) * 100}%`;
+
+          if (progress < 1) {
+            requestAnimationFrame(frame);
+          } else {
+            badge.style.transition = 'opacity 0.25s ease';
+            badge.style.opacity = '0';
+            setTimeout(() => badge.remove(), 260);
+          }
+        }
+        requestAnimationFrame(frame);
+      }, delay);
+      state.packetTimers.push(timerId);
+    }
+
+    // =========================================================================
+    // RENDER STEP UI & ANIMATIONS
+    // =========================================================================
+    function renderTimeline(steps) {
+      el.timelineSteps.innerHTML = steps
+        .map((s, idx) => {
+          const isActive = idx === state.step;
+          const isDone = idx < state.step;
+          const accent = ACCENT_STYLES[s.accent];
+          return `
+            <button
+              type="button"
+              data-step="${idx}"
+              class="timeline-btn text-left p-2 rounded-xl border transition-all duration-200 ${
+                isActive
+                  ? accent.activeTab
+                  : isDone
+                  ? 'border-slate-700/80 bg-slate-800/40 text-slate-300 hover:bg-slate-800/70'
+                  : 'border-slate-800/80 bg-slate-950/40 text-slate-500 hover:text-slate-300 hover:border-slate-700'
+              }"
+            >
+              <div class="flex items-center justify-between gap-1">
+                <span class="flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold truncate">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0 ${isActive ? accent.dot : isDone ? 'bg-slate-400' : 'bg-slate-700'}"></span>
+                  <span class="truncate">${s.shortTitle}</span>
+                </span>
+                <span class="hidden sm:inline text-[10px] font-mono opacity-75">${s.latency}</span>
+              </div>
+            </button>
+          `;
+        })
+        .join('');
+
+      document.querySelectorAll('.timeline-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          goToStep(Number(btn.dataset.step));
+        });
+      });
+    }
+
+    function resetNodesAndPaths() {
+      [el.nodeBrowser, el.nodeDns, el.nodeServer].forEach((node) => {
+        node.classList.remove('node-glow', 'border-sky-500/70', 'border-cyan-500/70', 'border-emerald-500/70', 'border-amber-500/70', 'border-violet-500/70');
+        node.style.removeProperty('--glow-color');
+      });
+
+      el.pathBrowserToDnsActive.classList.add('opacity-0');
+      el.pathBrowserToDnsActive.classList.remove('path-active');
+      el.pathBrowserToServerActive.classList.add('opacity-0');
+      el.pathBrowserToServerActive.classList.remove('path-active');
+      el.tlsTunnelGlow.style.opacity = '0';
+      el.tlsPadlockBadge.classList.add('hidden');
+      el.urlParsingOverlay.classList.add('hidden');
+      el.renderingOverlay.classList.add('hidden');
+    }
+
+    function renderStep() {
+      const steps = getSteps(state.url);
+      const current = steps[state.step];
+      const accent = ACCENT_STYLES[current.accent];
+
+      // Update timeline
+      renderTimeline(steps);
+
+      // Update top stage status
+      el.stageStepBadge.className = `px-2.5 py-1 rounded-full text-xs font-semibold border ${accent.badge}`;
+      el.stageStepBadge.textContent = `Step ${state.step + 1} of 5`;
+      el.stageActionStatus.textContent = current.status;
+      el.latencyCounter.textContent = current.latency;
+
+      // Update Server IP label
+      el.serverIpLabel.textContent = state.url.ip;
+
+      // Update Lock Icon in address bar
+      el.barLockIcon.className = state.url.protocol === 'https' ? 'text-emerald-400 shrink-0' : 'text-amber-400 shrink-0';
+
+      // Update Bottom Detail & Inspector
+      el.detailTitle.textContent = current.title;
+      el.detailTag.className = `px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium border ${accent.badge}`;
+      el.detailTag.textContent = current.tag;
+      el.detailDesc.textContent = current.desc;
+      el.detailTakeaway.textContent = current.takeaway;
+      el.inspectorTitle.textContent = current.inspectorTitle;
+      el.inspectorCode.textContent = current.code;
+
+      // Reset visual state & packets
+      clearPackets();
+      resetNodesAndPaths();
+
+      // Step-specific stage animations
+      if (state.step === 0) {
+        // Step 1: URL Parsing
+        el.nodeBrowser.classList.add('node-glow', 'border-sky-500/70');
+        el.nodeBrowser.style.setProperty('--glow-color', accent.glow);
+        el.browserBadge.textContent = 'Parsing URL...';
+        el.dnsBadge.textContent = 'Idle';
+        el.serverBadge.textContent = `Listening :${state.url.protocol === 'https' ? 443 : 80}`;
+
+        el.tokenProtocol.textContent = `${state.url.protocol}://`;
+        el.tokenDomain.textContent = state.url.domain;
+        el.tokenPath.textContent = state.url.path;
+        el.urlParsingOverlay.classList.remove('hidden');
+      } else if (state.step === 1) {
+        // Step 2: DNS Lookup
+        el.nodeBrowser.classList.add('border-cyan-500/70');
+        el.nodeDns.classList.add('node-glow', 'border-cyan-500/70');
+        el.nodeDns.style.setProperty('--glow-color', accent.glow);
+        el.browserBadge.textContent = 'Cache Miss';
+        el.dnsBadge.textContent = 'Resolving...';
+        el.serverBadge.textContent = 'Waiting';
+
+        el.pathBrowserToDnsActive.classList.remove('opacity-0');
+        el.pathBrowserToDnsActive.classList.add('path-active');
+
+        launchPacket({
+          pathId: 'pathBrowserToDns',
+          label: `DNS Query: ${state.url.domain}?`,
+          colorClass: 'bg-cyan-950/95 text-cyan-300 border-cyan-500/60',
+          reverse: false,
+          duration: 1200,
+          delay: 150,
+        });
+        launchPacket({
+          pathId: 'pathBrowserToDns',
+          label: `A Record: ${state.url.ip}`,
+          colorClass: 'bg-cyan-500 text-slate-950 border-cyan-300',
+          reverse: true,
+          duration: 1200,
+          delay: 1550,
+        });
+
+        state.packetTimers.push(
+          setTimeout(() => {
+            el.dnsBadge.textContent = `Found ${state.url.ip}`;
+          }, 1300)
+        );
+      } else if (state.step === 2) {
+        // Step 3: TCP & TLS Handshake
+        el.nodeBrowser.classList.add('border-emerald-500/70');
+        el.nodeServer.classList.add('node-glow', 'border-emerald-500/70');
+        el.nodeServer.style.setProperty('--glow-color', accent.glow);
+        el.browserBadge.textContent = 'Handshaking...';
+        el.dnsBadge.textContent = 'Resolved ✓';
+        el.serverBadge.textContent = 'Accepting Conn';
+
+        el.pathBrowserToServerActive.setAttribute('stroke', '#10b981');
+        el.pathBrowserToServerActive.classList.remove('opacity-0');
+        el.pathBrowserToServerActive.classList.add('path-active');
+
+        launchPacket({
+          pathId: 'pathBrowserToServer',
+          label: 'TCP SYN',
+          colorClass: 'bg-slate-900 text-emerald-300 border-emerald-500/60',
+          reverse: false,
+          duration: 850,
+          delay: 100,
+        });
+        launchPacket({
+          pathId: 'pathBrowserToServer',
+          label: 'TCP SYN-ACK',
+          colorClass: 'bg-slate-900 text-emerald-300 border-emerald-500/60',
+          reverse: true,
+          duration: 850,
+          delay: 1000,
+        });
+        launchPacket({
+          pathId: 'pathBrowserToServer',
+          label: state.url.protocol === 'https' ? 'ACK + TLS 1.3 Keys 🔒' : 'TCP ACK',
+          colorClass: 'bg-emerald-500 text-slate-950 border-emerald-300',
+          reverse: false,
+          duration: 950,
+          delay: 1900,
+        });
+
+        state.packetTimers.push(
+          setTimeout(() => {
+            if (state.url.protocol === 'https') {
+              el.tlsTunnelGlow.style.opacity = '0.18';
+              el.tlsPadlockBadge.classList.remove('hidden');
+              el.browserBadge.textContent = 'Encrypted 🔒';
+              el.serverBadge.textContent = 'TLS Active 🔒';
+            } else {
+              el.browserBadge.textContent = 'TCP Open';
+              el.serverBadge.textContent = 'TCP Open';
+            }
+          }, 2600)
+        );
+      } else if (state.step === 3) {
+        // Step 4: HTTP Request & Response
+        el.nodeBrowser.classList.add('border-amber-500/70');
+        el.nodeServer.classList.add('node-glow', 'border-amber-500/70');
+        el.nodeServer.style.setProperty('--glow-color', accent.glow);
+        el.browserBadge.textContent = `GET ${state.url.path}`;
+        el.dnsBadge.textContent = 'Resolved ✓';
+        el.serverBadge.textContent = '200 OK';
+
+        el.pathBrowserToServerActive.setAttribute('stroke', '#f59e0b');
+        el.pathBrowserToServerActive.classList.remove('opacity-0');
+        el.pathBrowserToServerActive.classList.add('path-active');
+
+        if (state.url.protocol === 'https') {
+          el.tlsTunnelGlow.style.opacity = '0.15';
+          el.tlsPadlockBadge.classList.remove('hidden');
+        }
+
+        launchPacket({
+          pathId: 'pathBrowserToServer',
+          label: `GET ${state.url.path}`,
+          colorClass: 'bg-amber-500 text-slate-950 border-amber-300',
+          reverse: false,
+          duration: 1050,
+          delay: 150,
+        });
+        launchPacket({
+          pathId: 'pathBrowserToServer',
+          label: '200 OK • HTML',
+          colorClass: 'bg-rose-950/95 text-rose-300 border-rose-500/60',
+          reverse: true,
+          duration: 1100,
+          delay: 1350,
+        });
+        launchPacket({
+          pathId: 'pathBrowserToServer',
+          label: 'CSS + JS',
+          colorClass: 'bg-violet-950/95 text-violet-300 border-violet-500/60',
+          reverse: true,
+          duration: 1100,
+          delay: 1800,
+        });
+      } else if (state.step === 4) {
+        // Step 5: Critical Rendering Path
+        el.nodeBrowser.classList.add('node-glow', 'border-violet-500/70');
+        el.nodeBrowser.style.setProperty('--glow-color', accent.glow);
+        el.browserBadge.textContent = 'Painted ✓';
+        el.dnsBadge.textContent = 'Resolved ✓';
+        el.serverBadge.textContent = 'Done (200)';
+
+        el.miniBrowserUrl.textContent = state.url.raw;
+        el.miniPageTitle.textContent = `Welcome to ${state.url.domain}`;
+        el.miniPageSubtitle.innerHTML = `Loaded <span class="text-cyan-300 font-mono">${state.url.path}</span> in 185ms. Interactive &amp; ready!`;
+        el.renderingOverlay.classList.remove('hidden');
+      }
+
+      // Update Prev/Next button states
+      el.prevBtn.disabled = state.step === 0;
+      el.nextBtn.disabled = state.step === 4;
+    }
+
+    // =========================================================================
+    // PLAYBACK & NAVIGATION CONTROLS
+    // =========================================================================
+    function updatePlayButton() {
+      if (state.isPlaying) {
+        el.playLabel.textContent = 'Pause';
+        el.playIcon.innerHTML = `<svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
+      } else {
+        el.playLabel.textContent = 'Play';
+        el.playIcon.innerHTML = `<svg class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
+      }
+    }
+
+    function scheduleAutoAdvance() {
+      clearTimeout(state.autoTimer);
+      if (!state.isPlaying) return;
+      state.autoTimer = setTimeout(() => {
+        state.step = (state.step + 1) % 5;
+        renderStep();
+        scheduleAutoAdvance();
+      }, 4200);
+    }
+
+    function goToStep(index) {
+      state.step = Math.max(0, Math.min(4, index));
+      renderStep();
+      if (state.isPlaying) scheduleAutoAdvance();
+    }
+
+    function togglePlay() {
+      state.isPlaying = !state.isPlaying;
+      updatePlayButton();
+      if (state.isPlaying) {
+        scheduleAutoAdvance();
+      } else {
+        clearTimeout(state.autoTimer);
+      }
+    }
+
+    // Event Listeners
+    el.urlForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      state.url = parseUserUrl(el.urlInput.value);
+      el.urlInput.value = state.url.raw;
+      state.step = 0;
+      state.isPlaying = true;
+      updatePlayButton();
+      renderStep();
+      scheduleAutoAdvance();
+    });
+
+    el.prevBtn.addEventListener('click', () => goToStep(state.step - 1));
+    el.nextBtn.addEventListener('click', () => goToStep(state.step + 1));
+    el.playPauseBtn.addEventListener('click', togglePlay);
+    el.resetBtn.addEventListener('click', () => {
+      state.step = 0;
+      renderStep();
+      if (state.isPlaying) scheduleAutoAdvance();
+    });
+
+    // Keyboard shortcuts (ignore when typing in the URL input)
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement === el.urlInput) return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        goToStep(state.step + 1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        goToStep(state.step - 1);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
+
+    // Initialize on load
+    window.onload = () => {
+      updatePlayButton();
+      renderStep();
+      scheduleAutoAdvance();
+    };
+  </script>
+</body>
+</html>
